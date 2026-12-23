@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>X 视频下载器</title>
+<link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="hd">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+    </div>
+    <div class="title">
+      <div class="t1">X 视频下载器</div>
+      <div class="t2">检测当前页面 · 选择画质 · 一键保存</div>
+    </div>
+  </header>
+
+  <section class="panel" id="tabPanel">
+    <div class="panel-hd">
+      <span>本页检测到的视频</span>
+      <button class="ghost" id="rescanBtn" title="重新扫描页面">重新扫描</button>
+    </div>
+    <div id="tabState" class="state">正在读取当前标签页…</div>
+    <div id="detected" class="list"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-hd"><span>粘贴链接下载</span></div>
+    <form id="urlForm" class="urlform" autocomplete="off">
+      <input id="urlInput" type="text" placeholder="https://x.com/用户名/status/1234567890" spellcheck="false" />
+      <button type="submit" class="primary" id="urlBtn">解析</button>
+    </form>
+    <div id="manualResult" class="manual-result" hidden></div>
+  </section>
+
+  <section class="panel settings">
+    <div class="row">
+      <label for="qualitySel">默认画质</label>
+      <select id="qualitySel">
+        <option value="best">最高画质（推荐）</option>
+        <option value="2160">4K 2160p</option>
+        <option value="1080">1080p</option>
+        <option value="720">720p</option>
+        <option value="480">480p</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="folderInp">保存到下载目录的子文件夹</label>
+      <input id="folderInp" type="text" value="X视频" spellcheck="false" />
+    </div>
+    <div class="hint">文件保存位置：系统「下载」文件夹 / 子文件夹。下载完成后点击 Chrome/Edge 的下载栏即可打开。</div>
+  </section>
+
+  <footer class="ft">
+    <span id="footNote">无需登录 · 解析使用 X 公开的访客接口</span>
+  </footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+.DS_Store
+node_modules/
+*.log
+# CRX 签名私钥（保持扩展 ID 稳定用，不要公开）
+dist/*.pem

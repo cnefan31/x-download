@@ -1,0 +1,18 @@
+{
+  "name": "x-video-download",
+  "version": "1.0.0",
+  "description": "下载 X（Twitter）帖子里的视频：CLI + Edge/Chrome 浏览器插件，无需登录、无需会员",
+  "type": "module",
+  "bin": {
+    "xvd": "./bin/xvd.js"
+  },
+  "scripts": {
+    "test": "node --test tests/",
+    "xvd": "node bin/xvd.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "private": true
+}
