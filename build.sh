@@ -28,13 +28,19 @@ if [[ -n "$CHROME" ]]; then
   TMPD="$(mktemp -d)"
   mkdir -p "$TMPD/ext"
   cp -R extension/. "$TMPD/ext/"
-  KEYARGS=()
-  if [[ -f "dist/${NAME}.pem" ]]; then KEYARGS=(--pack-extension-key="$PWD/dist/${NAME}.pem"); fi
+  # 复用已有的签名私钥（dist/*.pem，不提交），保持扩展 ID 不变
+  KEYARG=()
+  if [[ -f "dist/${NAME}.pem" ]]; then
+    KEYARG=(--pack-extension-key="$PWD/dist/${NAME}.pem")
+  else
+    OLD_PEM="$(ls -1 dist/*.pem 2>/dev/null | head -1 || true)"
+    if [[ -n "$OLD_PEM" ]]; then KEYARG=(--pack-extension-key="$PWD/$OLD_PEM"); fi
+  fi
   # --pack-extension 会把 .crx 写到被打包目录的上一级；带 key 时沿用同一扩展 ID
-  "$CHROME" --pack-extension="$TMPD/ext" "${KEYARGS[@]}" --no-message-box >/dev/null 2>&1 || true
+  "$CHROME" --pack-extension="$TMPD/ext" ${KEYARG[@]+"${KEYARG[@]}"} --no-message-box >/dev/null 2>&1 || true
   if [[ -f "$TMPD/ext.crx" ]]; then
     mv "$TMPD/ext.crx" "dist/${NAME}.crx"
-    [[ -f "$TMPD/ext.pem" ]] && mv "$TMPD/ext.pem" "dist/${NAME}.pem"
+    [[ -f "$TMPD/ext.pem" ]] && cp "$TMPD/ext.pem" "dist/${NAME}.pem"
     echo "crx  → dist/${NAME}.crx"
   else
     echo "crx 打包失败（不影响 zip）"

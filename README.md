@@ -4,10 +4,12 @@
 
 ## 下载安装（GitHub Releases）
 
-- **[v1.0.0 Release](https://github.com/cnefan31/x-download/releases/tag/v1.0.0)**
-  - `x-video-downloader-1.0.0.zip` — 浏览器插件（解压后「加载解压缩的扩展」）
-  - `x-video-downloader-1.0.0.crx` — 已签名的扩展打包件（可用时直接拖进 `edge://extensions/`）
+- **[v1.1.0 Release](https://github.com/cnefan31/x-download/releases/tag/v1.1.0)**
+  - `x-video-downloader-1.1.0.zip` — 浏览器插件（解压后「加载解压缩的扩展」）
+  - `x-video-downloader-1.1.0.crx` — 已签名的扩展打包件（可用时直接拖进 `edge://extensions/`）
   - 源码也可用 `git clone https://github.com/cnefan31/x-download` 后按下面步骤使用
+
+**v1.1.0 新增**：检测并下载**年龄限制 / 敏感内容**帖子的视频 —— 访客通道被 X 挡住时，扩展会用你浏览器里已登录的 X 会话重查一次（见下文「年龄限制 / 敏感内容」）。
 
 - **Edge / Chrome 浏览器插件**：在 x.com 页面上自动检测视频，视频右上角出现「⬇ 下载视频」按钮，点一下即可保存最高画质 MP4（也可在工具栏弹窗里选画质、粘贴链接下载）。
 - **命令行 `xvd`**：`node bin/xvd.js <帖子链接>`，一行命令下载。
@@ -16,9 +18,19 @@
 
 X 的网页版本身就用**访客通道**（`guest_token`）向 `api.x.com/graphql/.../TweetResultByRestId` 取帖子数据，播放器拿到其中 `video_info.variants` 的 `video.twimg.com` 直链来播放。本工具走的是**同一条公开通道**，拿到的是网页播放器实际在用的同一份 MP4 地址（每个清晰度一档，自带音轨）。
 
-不是破解会员权限，也不蹭谁的登录态：请求显式 `credentials: 'omit'`（**不携带**浏览器里已登录的 X cookie），完全模拟一个未登录的普通浏览器——所以已登录的 Edge 里也能正常工作。
+不是破解会员权限：访客请求显式 `credentials: 'omit'`（**不携带**浏览器里已登录的 X cookie），完全模拟一个未登录的普通浏览器——所以已登录的 Edge 里也能正常工作。只有访客通道被 X 拒绝的少数帖子（见下）才会额外用一次浏览器自己的登录会话。
 
 X 发版轮换 GraphQL `queryId` 时会自动从 x.com 的 JS 包里探测新的；X 新增必填查询变量时按 422 报错里的变量名自动补齐。仍有内核写死的兜底值。
+
+## 年龄限制 / 敏感内容
+
+有一部分帖子（通常是成人内容 / 敏感媒体）访客通道会返回 `TweetTombstone`（「Age-restricted adult content…you'll need to log in」），以前会误报成「帖子不存在、不可见或已被删除」。v1.1.0 起：
+
+- **扩展**：访客通道命中 Tombstone 时，如果浏览器里**已经登录了 X**，会带上你自己的登录会话（`credentials: 'include'`）对 `x.com/i/api/graphql/.../TweetResultByRestId` 重查一次 —— 就是 x.com 页面在登录态下自己发的那个请求，拿到 `media_entities2` 里的视频直链正常下载。
+  - 需要 `cookies` 权限：用来读 `ct0`（X 的 CSRF token，普通 cookie）放到 `x-csrf-token` 请求头；`auth_token` 是 httpOnly，由浏览器自动附带。
+  - 这种复用只在你浏览器本来就在登录 X 时发生；没登录就还是一条明确的「这条帖子是年龄限制内容，需要先在浏览器里登录 X」提示（错误码 `RESTRICTED`），不再是含糊的「不存在」。
+  - 从 v1.0.0 升级：`edge://extensions/` 里点「重新加载」重新授予新增的 `cookies` 权限即可。
+- **CLI**：没有浏览器会话，不支持这类帖子，会提示「年龄限制内容，需要登录」。
 
 ## 目录
 
@@ -33,7 +45,7 @@ extension/            浏览器插件（可直接「加载解压缩的扩展」�
 lib/x-resolver.js     解析核心（解析、选档、命名）
 lib/downloader.js     Node 下载器（断点续传、进度）
 bin/xvd.js            命令行入口
-tests/                17 个单测 + 真实响应 fixture
+tests/                25 个单测 + 真实响应 fixture（含年龄限制 Tombstone / 登录态响应）
 dist/                 打包产物（zip / crx / pem）
 ```
 
@@ -43,7 +55,7 @@ dist/                 打包产物（zip / crx / pem）
 
 在新机器上安装：
 
-1. 解压 `dist/x-video-downloader-1.0.0.zip` 到任意永久目录；
+1. 解压 `dist/x-video-downloader-1.1.0.zip` 到任意永久目录；
 2. 打开 `edge://extensions/`，开左下角「开发人员模式」；
 3. 点「加载解压缩的扩展」，选解压出来的文件夹；
 4. 打开任意 x.com 帖子，视频右上角出现「⬇ 下载视频」；或点工具栏的扩展图标打开弹窗。
@@ -83,5 +95,7 @@ bash build.sh          # 重新打 zip + crx 到 dist/
 
 - X 改接口是常事：`queryId` 有自动探测兜底，若 X 改了 `TweetResultByRestId` 的响应结构则需要更新 `parseTweetResult`。
 - 直播回放（card broadcast 类帖子）不在支持范围，会提示「没有可下载的视频」。
+- 年龄限制 / 敏感内容帖：只有扩展 + 浏览器已登录 X 才能下；CLI 不支持。
+- 被作者设为仅关注者可见 / 已删除 / 被封的帖，登录态也拿不到，会如实提示。
 - 仅下载帖子自身与引用帖的视频；文本、图片不处理。
 - 仅限下载你有权保存的内容，请尊重作者版权与 X 的服务条款。

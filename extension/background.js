@@ -7,7 +7,7 @@
  *   { type:'xvd:getSettings' } / { type:'xvd:setSettings', settings }
  */
 import {
-  XResolver, XError, pickVariant, buildFilename, extractTweetId,
+  XResolver, XError, pickVariant, buildFilename, extractTweetId, PUBLIC_BEARER,
 } from './shared/x-resolver.js';
 
 const DEFAULT_SETTINGS = { quality: 'best', folder: 'X视频' };
@@ -32,7 +32,42 @@ async function getSettings() {
   return { ...DEFAULT_SETTINGS, ...(o['xvd.settings'] || {}) };
 }
 
-const resolver = new XResolver({ store });
+/**
+ * 用浏览器里「已登录的 X 会话」发一个同源请求（服务 worker 自带 x.com 的 host 权限 + cookies 权限）。
+ * 只在访客通道被 X 拒绝（年龄限制 / 敏感内容 → TweetTombstone）时才会被调用：
+ *   - 先向 chrome.cookies 读 ct0（X 的 CSRF token，httpOnly=false 的普通 cookie）；
+ *   - 再 fetch https://x.com/i/api/graphql/... 带 credentials:'include' 让浏览器自动附带 x.com 的
+ *     登录 cookie（auth_token 是 httpOnly，JS 读不到也不需要读），并带上与页面一致的 x-csrf-token 头。
+ * 这正是 x.com 页面在登录态下自己发的那个请求，没有伪造或窃取任何凭据。
+ * 首页没有登录 x.com 时，ct0 不存在 -> 直接返回 null，由调用方给出「需要登录」的提示。
+ */
+async function loggedInFetch(url) {
+  let ct0 = null;
+  try {
+    const c = await chrome.cookies.get({ url: 'https://x.com', name: 'ct0' });
+    ct0 = c && c.value ? c.value : null;
+  } catch {
+    ct0 = null;
+  }
+  if (!ct0) return { status: 0, text: '', reason: 'not_logged_in' };
+  try {
+    const r = await fetch(url, {
+      credentials: 'include',
+      headers: {
+        authorization: `Bearer ${PUBLIC_BEARER}`,
+        'x-csrf-token': ct0,
+        'x-twitter-auth-type': 'OAuth2Session',
+        'x-twitter-active-user': 'yes',
+        'x-twitter-client-language': 'en',
+      },
+    });
+    return { status: r.status, text: await r.text(), reason: null };
+  } catch (e) {
+    return { status: 0, text: '', reason: String(e?.message || e) };
+  }
+}
+
+const resolver = new XResolver({ store, loggedInFetch });
 
 // ---- 下载 ---------------------------------------------------------------------
 
@@ -63,7 +98,7 @@ async function handleDownload(tweetIdRaw, overrideQuality) {
   const p = (async () => {
     const settings = await getSettings();
     const quality = overrideQuality || settings.quality || 'best';
-    const tweet = await resolver.resolveTweet(tweetId);
+    const tweet = await resolver.resolveTweet(tweetId, { allowLoggedIn: true });
     if (!tweet.media.length) throw new XError('这条帖子里没有可下载的视频 / GIF', 'NO_MEDIA');
 
     const files = [];
@@ -93,7 +128,7 @@ async function handleDownload(tweetIdRaw, overrideQuality) {
 async function handleResolve(tweetIdRaw) {
   const tweetId = extractTweetId(tweetIdRaw);
   if (!tweetId) throw new XError('无法识别帖子 ID', 'BAD_INPUT');
-  const tweet = await resolver.resolveTweet(tweetId);
+  const tweet = await resolver.resolveTweet(tweetId, { allowLoggedIn: true });
   return { ok: true, tweet };
 }
 

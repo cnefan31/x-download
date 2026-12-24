@@ -5,13 +5,17 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
   extractTweetId, findQueryIdInScript, variantDims, qualityLabel, normalizeMedia,
-  parseTweetResult, pickVariant, buildFilename, sanitizeFilenamePart,
+  parseTweetResult, parseRestricted, pickVariant, buildFilename, sanitizeFilenamePart,
   XResolver, XError, memoryStore, FALLBACK_QUERY_IDS, RELAY_PV_VARS,
 } from '../lib/x-resolver.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const single = JSON.parse(fs.readFileSync(join(here, 'fixture-tweet.json'), 'utf8'));
 const multi = JSON.parse(fs.readFileSync(join(here, 'fixture-multi.json'), 'utf8'));
+// 访客通道被年龄限制挡住时的真实响应（TweetTombstone / BlurredMediaTombstone）
+const tombstone = JSON.parse(fs.readFileSync(join(here, 'fixture-tombstone.json'), 'utf8'));
+// 同一帖在浏览器已登录会话下的真实响应（完整 Tweet，视频在 media_entities2）
+const restrictedTweet = JSON.parse(fs.readFileSync(join(here, 'fixture-restricted-tweet.json'), 'utf8'));
 
 test('extractTweetId 识别各种帖子链接形态', () => {
   assert.equal(extractTweetId('https://x.com/SpaceX/status/2123997911696429540'), '2123997911696429540');
@@ -244,4 +248,138 @@ test('qualityLabel 兼容单参数旧调用', () => {
   assert.equal(qualityLabel(2160), '2160p 4K');
   assert.equal(qualityLabel(1080, 1920), '1080p');
   assert.equal(qualityLabel(1920, 1080), '1080p');
+});
+
+// ---------------------------------------------------------------------------
+// 年龄限制 / 敏感内容：访客通道被 Tombstone 挡住时用浏览器登录态重查
+// ---------------------------------------------------------------------------
+
+test('parseRestricted 识别年龄限制 Tombstone（带原因、原文、用户名）', () => {
+  const r = parseRestricted(tombstone);
+  assert.equal(r.kind, 'tombstone');
+  assert.equal(r.tombstoneType, 'BlurredMediaTombstone');
+  assert.equal(r.reason, 'age_restricted');
+  assert.equal(r.screenName, 'bestofakrepkral');
+  assert.match(r.text, /Age-restricted adult content/);
+  // 该响应本身确实解析不出推文（parseTweetResult 走的是同一条 null 分支）
+  assert.equal(parseTweetResult(tombstone), null);
+});
+
+test('parseRestricted 识别 TweetUnavailable，正常推文返回 null', () => {
+  const u = parseRestricted({ data: { tweet_result_by_rest_id: { result: { __typename: 'TweetUnavailable' } } } });
+  assert.deepEqual(u, { kind: 'unavailable', reason: 'unavailable' });
+  assert.equal(parseRestricted(single), null);
+  assert.equal(parseRestricted(multi), null);
+  assert.equal(parseRestricted(null), null);
+  assert.equal(parseRestricted({}), null);
+  // TweetWithVisibilityResults 包装里的 Tombstone 也要认
+  const w = parseRestricted({ data: { tweet_result_by_rest_id: { result: {
+    __typename: 'TweetWithVisibilityResults',
+    tweet: { __typename: 'TweetTombstone', tombstone: { text: { text: 'Age-restricted adult content' } } },
+  } } } });
+  assert.equal(w.kind, 'tombstone');
+  assert.equal(w.reason, 'age_restricted');
+});
+
+test('登录态响应可被 parseTweetResult 解析出 720p 视频', () => {
+  const t = parseTweetResult(restrictedTweet);
+  assert.equal(t.tweetId, '2135466375485243736');
+  assert.equal(t.author.screenName, 'bestofakrepkral');
+  assert.equal(t.media.length, 1);
+  const m = t.media[0];
+  assert.equal(m.kind, 'video');
+  assert.deepEqual(m.variants.map((v) => v.bitrate), [1280000, 832000, 432000]);
+  assert.deepEqual(m.variants.map((v) => v.label), ['720p', '540p', '320p']);
+  assert.match(m.variants[0].url, /^https:\/\/video\.twimg\.com\/amplify_video\/2135398129793118208\/vid\/avc1\/720x720\/.*\.mp4/);
+  assert.match(m.hls, /\.m3u8/);
+});
+
+function tombstoneFetch(seen) {
+  return async (url, init) => {
+    if (url.includes('guest/activate')) return new Response(JSON.stringify({ guest_token: 'gt' }), { status: 200 });
+    if (seen) seen.push({ url, init });
+    return new Response(JSON.stringify(tombstone), { status: 200 });
+  };
+}
+
+test('XResolver: 访客 Tombstone + allowLoggedIn + 有效登录态 -> 返回登录态推文', async () => {
+  const guestSeen = [];
+  const loggedUrls = [];
+  const loggedInFetch = async (url) => {
+    loggedUrls.push(url);
+    return { status: 200, text: JSON.stringify(restrictedTweet) };
+  };
+  const r = new XResolver({ fetchImpl: tombstoneFetch(guestSeen), store: memoryStore(), loggedInFetch });
+  const t = await r.resolveTweet('https://x.com/bestofakrepkral/status/2135466375485243736', { allowLoggedIn: true });
+  assert.equal(t.tweetId, '2135466375485243736');
+  assert.equal(t.media.length, 1);
+  assert.equal(t.media[0].variants[0].bitrate, 1280000);
+  // 访客请求仍然必须 credentials:omit（不能把登录 cookie 带给 api.x.com 的访客请求）
+  assert.equal(guestSeen.length, 1);
+  assert.ok(guestSeen.every((s) => s.init?.credentials === 'omit'));
+  // 登录态用的是 x.com 同源地址 + 同一个 queryId / variables
+  assert.equal(loggedUrls.length, 1);
+  const u = new URL(loggedUrls[0]);
+  assert.equal(u.origin, 'https://x.com');
+  assert.match(u.pathname, new RegExp('^/i/api/graphql/' + FALLBACK_QUERY_IDS[0] + '/TweetResultByRestId$'));
+  const vars = JSON.parse(u.searchParams.get('variables'));
+  assert.equal(vars.restId, '2135466375485243736');
+  assert.equal(vars.withFocalTweet, true);
+  assert.equal(vars.includePromotedContent, false);
+});
+
+test('XResolver: allowLoggedIn 时登录态也拿不到 -> 抛 RESTRICTED（明确说需要登录）', async () => {
+  const r = new XResolver({
+    fetchImpl: tombstoneFetch(), store: memoryStore(),
+    loggedInFetch: async () => ({ status: 0, text: '', reason: 'not_logged_in' }),
+  });
+  await assert.rejects(() => r.resolveTweet('2135466375485243736', { allowLoggedIn: true }),
+    (e) => e instanceof XError && e.code === 'RESTRICTED' && /年龄限制/.test(e.message));
+});
+
+test('XResolver: 默认（CLI / 未传 allowLoggedIn）不调用 loggedInFetch，直接抛 RESTRICTED', async () => {
+  let called = 0;
+  const r = new XResolver({
+    fetchImpl: tombstoneFetch(), store: memoryStore(),
+    loggedInFetch: async () => { called++; return { status: 200, text: JSON.stringify(restrictedTweet) }; },
+  });
+  await assert.rejects(() => r.resolveTweet('2135466375485243736'),
+    (e) => e instanceof XError && e.code === 'RESTRICTED' && /年龄限制/.test(e.message));
+  assert.equal(called, 0);
+});
+
+test('XResolver: 登录态返回 403 / 非 JSON / TweetUnavailable -> 回退到 RESTRICTED，不抛别的错', async () => {
+  for (const loggedInFetch of [
+    async () => ({ status: 403, text: '{"errors":[{"code":353}]}' }),
+    async () => ({ status: 200, text: 'not json' }),
+    async () => ({ status: 200, text: JSON.stringify(tombstone) }),
+    async () => { throw new Error('boom'); },
+    async () => null,
+  ]) {
+    const r = new XResolver({ fetchImpl: tombstoneFetch(), store: memoryStore(), loggedInFetch });
+    await assert.rejects(() => r.resolveTweet('2135466375485243736', { allowLoggedIn: true }),
+      (e) => e instanceof XError && e.code === 'RESTRICTED');
+  }
+});
+
+test('XResolver: 非年龄限制的 Tombstone -> 文案仍说明被限制；TweetUnavailable 仍按 NOT_FOUND', async () => {
+  const odd = { data: { tweet_result_by_rest_id: { result: { __typename: 'TweetTombstone', tombstone: { text: { text: 'This post is unavailable' } } } } } };
+  const r1 = new XResolver({
+    fetchImpl: async (url) => url.includes('guest/activate')
+      ? new Response(JSON.stringify({ guest_token: 'gt' }), { status: 200 })
+      : new Response(JSON.stringify(odd), { status: 200 }),
+    store: memoryStore(),
+  });
+  await assert.rejects(() => r1.resolveTweet('2135466375485243736'),
+    (e) => e instanceof XError && e.code === 'RESTRICTED' && /限制/.test(e.message));
+
+  const un = { data: { tweet_result_by_rest_id: { result: { __typename: 'TweetUnavailable' } } } };
+  const r2 = new XResolver({
+    fetchImpl: async (url) => url.includes('guest/activate')
+      ? new Response(JSON.stringify({ guest_token: 'gt' }), { status: 200 })
+      : new Response(JSON.stringify(un), { status: 200 }),
+    store: memoryStore(),
+  });
+  await assert.rejects(() => r2.resolveTweet('2135466375485243736'),
+    (e) => e instanceof XError && e.code === 'NOT_FOUND');
 });

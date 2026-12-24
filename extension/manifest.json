@@ -1,9 +1,14 @@
 {
   "manifest_version": 3,
   "name": "X 视频下载器",
-  "version": "1.0.0",
-  "description": "检测 X（Twitter）帖子里的视频，一键下载最高画质 MP4（无需登录、无需会员）。",
-  "permissions": ["downloads", "storage", "activeTab"],
+  "version": "1.1.0",
+  "description": "检测 X（Twitter）帖子里的视频，一键下载最高画质 MP4（无需登录、无需会员；年龄限制内容可用浏览器里已有的登录态下载）。",
+  "permissions": [
+    "downloads",
+    "cookies",
+    "storage",
+    "activeTab"
+  ],
   "host_permissions": [
     "https://x.com/*",
     "https://twitter.com/*",
@@ -32,8 +37,13 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://x.com/*", "https://twitter.com/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ]
