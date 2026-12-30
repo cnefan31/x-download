@@ -4,14 +4,16 @@
   "description": "下载 X（Twitter）帖子里的视频：CLI + Edge/Chrome 浏览器插件，无需登录、无需会员；年龄限制内容在浏览器已登录 X 时可下载",
   "type": "module",
   "bin": {
-    "xvd": "./bin/xvd.js"
+    "xvd": "./bin/xvd.js",
+    "xvd-likes": "./bin/xvd-likes.js"
   },
   "scripts": {
     "test": "node --test tests/",
-    "xvd": "node bin/xvd.js"
+    "xvd": "node bin/xvd.js",
+    "likes": "node bin/xvd-likes.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.5"
   },
   "license": "MIT",
   "private": true

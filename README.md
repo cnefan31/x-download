@@ -43,9 +43,11 @@ extension/            浏览器插件（可直接「加载解压缩的扩展」�
   shared/x-resolver.js 解析核心（与 CLI 共用同一份）
   icons/
 lib/x-resolver.js     解析核心（解析、选档、命名）
+lib/likes.js          「喜欢的历史」时间线解析 → 下载清单
 lib/downloader.js     Node 下载器（断点续传、进度）
 bin/xvd.js            命令行入口
-tests/                25 个单测 + 真实响应 fixture（含年龄限制 Tombstone / 登录态响应）
+bin/xvd-likes.js      批量下载「喜欢的历史」里的所有视频
+tests/                29 个单测 + 真实响应 fixture（含年龄限制 Tombstone / 登录态响应）
 dist/                 打包产物（zip / crx / pem）
 ```
 
@@ -84,6 +86,28 @@ node bin/xvd.js <链接> --json      # 只解析：输出全部直链 JSON
 选项：`-q/--quality best|2160|1080|720|480|1080p`、`-o/--out`、`-n/--name`、`--force`、`--no-resume`。
 支持断点续传（`.part` 文件保留，重跑续传）。
 
+## 批量下载「喜欢的历史」：xvd-likes
+
+把 `https://x.com/i/history/likes` 里的**所有视频**逐个下载到 `~/Downloads/X视频`（默认画质 best）。
+这个页面是滚动逐渐加载的，脚本直接用登录态翻 GraphQL 的 cursor 分页（不需要打开浏览器滚动）。
+
+```bash
+node bin/xvd-likes.js                # 扫描 + 下载缺的（默认 ~/Downloads/X视频）
+node bin/xvd-likes.js --scan        # 只扫描、统计，不下载
+node bin/xvd-likes.js --status      # 看当前进度（--json 输出 JSON）
+node bin/xvd-likes.js -q 1080 -c 3  # 指定画质 / 并发数
+```
+
+- **登录态**：需要本机 Edge / Chrome / Chromium 已经在 x.com 登录。脚本只读浏览器 `Cookies` 库里
+  x.com 的 `auth_token` / `ct0`（macOS 钥匙串解密，不落盘）；也可以用 `--cookies <文件>` 手动给
+  `[{name,value}]`。`userId` 取自 cookie 里的 `twid`，不需要自己填。
+- **跳过已下载**：目标文件已存在（同名）→ 跳过；或存在「不同名、同样大小、前 64KB 完全一致」
+  的文件 → 视为同内容跳过。每次运行都会重新扫描当前喜欢列表，新点赞的视频下次运行时才会出现。
+- **断点续传**：下载中写到 `<file>.part`，重跑自动带 Range 续传。状态与日志在 `~/.xvd/`
+  （`likes-state.json` / `likes-download.log`）。
+- **注意**：xvd-likes 用 `node:sqlite` 读浏览器 cookie 库，需要 Node ≥ 22.5；`queryId`（Likes
+  查询 `T3d9dQSqYsXq277yhUgNJQ`）写死在 `lib/likes.js`，X 改版后需要更新。
+
 ## 开发 / 测试
 
 ```bash
@@ -93,6 +117,8 @@ bash build.sh          # 重新打 zip + crx 到 dist/
 
 ## 已知限制
 
+- `xvd-likes` 的 Likes GraphQL `queryId` 写死（`T3d9dQSqYsXq277yhUgNJQ`）；X 发版轮换后需要更新。
+- `xvd-likes` 只读取「喜欢的历史」时间线当前页面上能取到的点赞（翻完所有 cursor），不做实时监听。
 - X 改接口是常事：`queryId` 有自动探测兜底，若 X 改了 `TweetResultByRestId` 的响应结构则需要更新 `parseTweetResult`。
 - 直播回放（card broadcast 类帖子）不在支持范围，会提示「没有可下载的视频」。
 - 年龄限制 / 敏感内容帖：只有扩展 + 浏览器已登录 X 才能下；CLI 不支持。
