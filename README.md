@@ -107,6 +107,10 @@ node bin/xvd-likes.js -q 1080 -c 3  # 指定画质 / 并发数
   （`likes-state.json` / `likes-download.log`）。
 - **注意**：xvd-likes 用 `node:sqlite` 读浏览器 cookie 库，需要 Node ≥ 22.5；`queryId`（Likes
   查询 `T3d9dQSqYsXq277yhUgNJQ`）写死在 `lib/likes.js`，X 改版后需要更新。
+- **`fetch failed` 排查**：脚本默认 IPv4 优先（`dns.setDefaultResultOrder('ipv4first')`）。遇到过本机
+  IPv6 到 `video.twimg.com` 被 reset（`curl -6` 报 Connection reset by peer），Node fetch 也会
+  `fetch failed`（ECONNRESET），而 `curl -4` 正常；强制 IPv4 优先即可恢复。错误信息现在会带上
+  cause 的错误码（如 `read ECONNRESET`）。
 
 ## 开发 / 测试
 

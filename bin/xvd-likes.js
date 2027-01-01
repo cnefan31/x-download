@@ -22,11 +22,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { XError, PUBLIC_BEARER, DEFAULT_USER_AGENT } from '../lib/x-resolver.js';
 import { downloadFile, humanBytes } from '../lib/downloader.js';
 import { LIKES_QUERY_ID, collectTimelinePage, buildLikesPlan } from '../lib/likes.js';
+
+// IPv4 优先：实测 2027-01-02 本机 IPv6 到 video.twimg.com 会被 reset（curl -6 报 Connection reset by peer），
+// Node fetch 默认先走 IPv6 → ECONNRESET → 报 "fetch failed"；强制 IPv4 优先后正常（curl -4 一直 206）。
+dns.setDefaultResultOrder('ipv4first');
 
 const HOME = os.homedir();
 const STATE_DIR = process.env.XVD_STATE_DIR || path.join(HOME, '.xvd');
@@ -100,6 +105,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const expandHome = (s) => String(s).replace(/^~(?=$|\/)/, HOME);
 const stamp = () => new Date().toTimeString().slice(0, 8);
 function log(msg) { console.error(`[${stamp()}] ${msg}`); }
+
+/** Node fetch 的 "fetch failed" 外层不带原因，把 cause 里的 code/message 展开出来便于诊断。 */
+function describeError(e) {
+  if (!e) return 'unknown';
+  const cause = e.cause;
+  const code = cause?.code || cause?.cause?.code;
+  const msg = cause?.message || e.message || String(e);
+  return code && !String(msg).includes(code) ? `${msg}（${code}）` : String(msg);
+}
 
 // ---------------------------------------------------------------------------
 // 读取浏览器里已登录的 X cookie
@@ -263,7 +277,7 @@ async function fetchLikesPage({ headers, userId, cursor, count = 20 }) {
     try {
       res = await fetch(url, { headers });
     } catch (e) {
-      if (attempt === 5) throw new XError(`Likes 请求网络错误：${e?.message || e}`, 'LIKES_NETWORK');
+      if (attempt === 5) throw new XError(`Likes 请求网络错误：${describeError(e)}`, 'LIKES_NETWORK');
       await sleep(2000 * attempt);
       continue;
     }
@@ -513,7 +527,7 @@ async function runDownloads(items, state, { outDir, concurrency, retries }) {
           ok = true;
           log(`✓ ${it.file} (${it.label}, ${humanBytes(r.bytes)})${r.resumed ? ' [续传]' : ''}`);
         } catch (e) {
-          it.error = String(e?.message || e);
+          it.error = describeError(e);
           if (attempt <= retries) {
             log(`… ${it.file} 第 ${attempt} 次失败：${it.error}，重试`);
             await sleep(2000 * attempt);
@@ -639,7 +653,7 @@ async function main(argv = process.argv.slice(2)) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
   main().then((code) => { process.exitCode = code; }).catch((e) => {
-    console.error(e instanceof XError ? e.message : e);
+    console.error(e instanceof XError ? e.message : describeError(e));
     process.exitCode = 1;
   });
 }
